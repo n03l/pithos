@@ -2,6 +2,8 @@
 
 *Pithos* (πίθος) is the jar from the Pandora myth: what is inside stays inside.
 
+Project page: <https://n03l.github.io/pithos/>
+
 `pithos` runs an AI coding agent (Claude Code, opencode, or any command) in a
 [bubblewrap](https://github.com/containers/bubblewrap) sandbox. The limits apply to the agent
 **and to everything it starts**: shell commands, scripts it writes, test runners, package installs.

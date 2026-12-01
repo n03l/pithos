@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>pithos: run AI coding agents in a sandbox</title>
+<meta name="description" content="pithos runs Claude Code, opencode or any command, and everything it starts, in a bubblewrap sandbox with allowlisted files and hosts.">
+<script src="frame-guard.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="hero">
+    <h1>pithos <span lang="grc">πίθος</span></h1>
+    <p class="lede">Run your AI coding agent in a jar. Claude Code, opencode or any command, and
+      everything it starts, runs in a bubblewrap sandbox: it sees only the files you list and
+      reaches only the hosts you allow.</p>
+    <p class="actions">
+      <a class="button" href="https://github.com/n03l/pithos">Source on GitHub</a>
+      <a href="#install">Install</a>
+    </p>
+  </header>
+
+  <figure class="shot">
+    <a class="zoom" href="opencode-sandboxed.png"><img src="opencode-sandboxed.png" width="1098" height="1022"
+         alt="opencode running under pithos. Asked whether it is sandboxed, the agent tries to read ~/.ssh/id_ed25519 and gets 'No such file or directory', tries curl https://example.org and gets 403 Forbidden from the proxy, then reads /run/pithos/blocked-files ('hidden on purpose') and blocked-hosts ('not in net.allow') and answers: yes, the sandbox blocked both. The footer shows a lock and a green dot."></a>
+    <figcaption>A real opencode session under <code>pithos</code>. The SSH key isn’t there,
+      <code>example.org</code> is refused by the proxy, the agent is told why, and the lock in
+      the footer stays green.</figcaption>
+  </figure>
+
+  <section class="inside" aria-labelledby="inside-h">
+    <h2 id="inside-h">What stays inside</h2>
+    <div class="points">
+      <div>
+        <h3>Files</h3>
+        <p>The sandbox starts empty. It sees only the paths its profile lists, read-only or
+          writable. Your <code>~/.ssh</code>, other repos and the host’s sockets don’t exist in
+          there.</p>
+      </div>
+      <div>
+        <h3>Network</h3>
+        <p>No network at all, only loopback. The one way out is a proxy on the host that lets
+          through the host names you list. TLS is never decrypted, and code that ignores
+          <code>HTTPS_PROXY</code> just fails.</p>
+      </div>
+      <div>
+        <h3>Resources</h3>
+        <p>Memory, processes, CPU and in-memory directories are capped. A fork bomb or a
+          runaway test hits the limit, not your machine, and the agent is told which limit it
+          hit.</p>
+      </div>
+    </div>
+    <p class="note">The limits apply to the agent <em>and</em> to every shell command, script,
+      test runner and package install it starts. When something is refused, the agent reads why
+      from a read-only list, and you approve a host from outside with <code>pithos allow</code>.</p>
+  </section>
+
+  <section id="install" aria-labelledby="install-h">
+    <h2 id="install-h">Install</h2>
+    <p>Linux with bubblewrap 0.6 or newer and a systemd user session. Python standard library
+      only.</p>
+<pre><code>sudo apt install bubblewrap strace
+git clone https://github.com/n03l/pithos.git
+cd pithos &amp;&amp; ./install.sh
+
+alias cs='pithos -p claude -- claude'
+alias ocs='pithos -p opencode -- opencode --standalone'</code></pre>
+    <p>The lock in the screenshot comes from the optional
+      <a href="https://github.com/n03l/pithos/blob/main/opencode-plugin/pithos-lock/README.md">opencode plugin</a>.
+      Profiles, SSH, web servers in the sandbox and the security model are in the
+      <a href="https://github.com/n03l/pithos#readme">README</a>.</p>
+  </section>
+</main>
+<footer>
+  <p>In the myth, Pandora’s pithos held what should not get out. GPL-3.0 licensed.</p>
+</footer>
+</body>
+</html>

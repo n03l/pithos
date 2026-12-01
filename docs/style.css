@@ -1,0 +1,172 @@
+/* Chalk system (shared with Kratos and Klepsydra): dark only, iron surfaces, chalk text,
+   system font. Plate colours carry fixed meanings, so they are not used for decoration. */
+:root {
+  --iron-0: #0b0c0f;
+  --iron-1: #1c1f26;
+  --iron-2: #262a33;
+  --iron-3: #343945;
+  --line: #2c313b;
+
+  --chalk: #ecebe4;
+  --chalk-dim: #a3a7af;
+  --chalk-faint: #858a96;
+
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --tap: 48px;
+
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; background: var(--iron-0); }
+
+body {
+  margin: 0;
+  color: var(--chalk);
+  font: 400 1.0625rem/1.55 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+p, figcaption { text-wrap: pretty; }
+::selection { background: color-mix(in srgb, var(--chalk) 28%, transparent); }
+
+main, footer {
+  max-width: 70rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+a { color: var(--chalk); text-decoration-color: var(--chalk-faint); text-underline-offset: 0.2em; }
+a:hover { text-decoration-color: var(--chalk); }
+:focus-visible { outline: 2px solid var(--chalk); outline-offset: 3px; border-radius: 4px; }
+
+code { font-family: var(--mono); font-size: 0.88em; }
+
+/* Hero */
+.hero { padding: 5.5rem 0 3rem; max-width: 44rem; }
+
+h1 {
+  margin: 0;
+  font-weight: 700;
+  font-size: clamp(3.25rem, 9vw, 5.75rem);
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+h1 span {
+  margin-left: 0.3em;
+  font-weight: 400;
+  font-size: clamp(1.3rem, 3.6vw, 2.3rem);
+  letter-spacing: 0;
+  color: var(--chalk-faint);
+  vertical-align: 0.35em;
+}
+
+.lede {
+  margin: 1.5rem 0 0;
+  font-size: 1.3125rem;
+  line-height: 1.5;
+  color: var(--chalk-dim);
+  max-width: 36rem;
+}
+
+.actions { margin: 2rem 0 0; display: flex; gap: 0.75rem; flex-wrap: wrap; }
+
+.button, .actions > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--chalk);
+  background: transparent;
+}
+.actions > a:hover { background: var(--iron-1); }
+.actions > a.button { background: var(--chalk); border-color: var(--chalk); color: var(--iron-0); }
+.actions > a.button:hover { background: #fff; }
+
+/* Screenshot */
+.shot { margin: 0; }
+.zoom { display: block; border-radius: var(--r-lg); }
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 6px;
+  border: 1px solid var(--iron-3);
+  border-radius: var(--r-lg);
+  background: var(--iron-1);
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.7);
+}
+.shot figcaption {
+  margin: 1rem 0 0;
+  max-width: 42rem;
+  font-size: 0.9375rem;
+  color: var(--chalk-dim);
+}
+
+/* Sections */
+section { padding: 5.5rem 0 0; }
+
+h2 {
+  margin: 0 0 1.5rem;
+  font-weight: 700;
+  font-size: 1.875rem;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+h3 {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+  font-size: 1.0625rem;
+}
+
+.points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--iron-1);
+}
+.points > div { padding: 1.5rem 1.5rem 1.75rem; }
+.points > div + div { border-left: 1px solid var(--line); }
+.points p { margin: 0; color: var(--chalk-dim); }
+.points code { color: var(--chalk); }
+
+.note { margin: 1.75rem 0 0; max-width: 42rem; color: var(--chalk-dim); }
+.note code { color: var(--chalk); }
+
+#install p { max-width: 42rem; color: var(--chalk-dim); }
+#install p a { color: var(--chalk); }
+
+pre {
+  margin: 1.5rem 0;
+  padding: 1.25rem 1.5rem;
+  overflow-x: auto;
+  background: var(--iron-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  line-height: 1.7;
+}
+pre code { font-size: 0.9rem; color: var(--chalk); }
+
+footer { padding-top: 5.5rem; padding-bottom: 3rem; font-size: 0.9375rem; color: var(--chalk-faint); }
+footer p { margin: 0; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+
+@media (max-width: 760px) {
+  .hero { padding-top: 3.5rem; }
+  h1 span { display: block; margin: 0.5rem 0 0; vertical-align: 0; }
+  .lede { font-size: 1.1875rem; }
+  .points { grid-template-columns: 1fr; }
+  .points > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .shot img { padding: 4px; border-radius: var(--r-md); }
+  section { padding-top: 4rem; }
+}
