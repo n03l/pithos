@@ -25,3 +25,9 @@ id_*
 *.swp
 *~
 .DS_Store
+
+.pithos.toml
+
+# Superpowers plugin output (plans, specs, scratch)
+.superpowers/
+docs/superpowers/
