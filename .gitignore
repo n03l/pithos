@@ -25,3 +25,5 @@ id_*
 *.swp
 *~
 .DS_Store
+
+.pithos.toml
