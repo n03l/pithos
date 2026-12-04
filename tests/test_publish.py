@@ -28,13 +28,14 @@ class ParseSpec(unittest.TestCase):
         self.assertEqual(publish.parse_spec("[::1]:4096"), ("::1", 4096))
         self.assertEqual(publish.parse_spec("127.0.0.1:1"), ("127.0.0.1", 1))
         self.assertEqual(publish.parse_spec("65535"), ("127.0.0.1", 65535))
+        self.assertEqual(publish.parse_spec("0.0.0.0:4096"), ("0.0.0.0", 4096))
+        self.assertEqual(publish.parse_spec("[::]:4096"), ("::", 4096))
 
     def test_hostile_values(self):
         for value in ("", "0", "65536", "99999999999", "+4096", "-1", "4096 ", " 4096", "0x10",
-                      "٤٠٩٦", "localhost:4096", "example.com:80",
-                      "0.0.0.0:4096", "[::]:4096", "224.0.0.1:4096", "1.2.3.4", "1.2.3.4:",
-                      "[::1]", "::1:4096", "[::1]4096", "[localhost]:4096", "1.2.3:4096",
-                      "1.2.3.4:4096:1", "opencode", "4096\n"):
+                      "٤٠٩٦", "localhost:4096", "example.com:80", "224.0.0.1:4096",
+                      "[ff02::1]:4096", "1.2.3.4", "1.2.3.4:", "[::1]", "::1:4096", "[::1]4096",
+                      "[localhost]:4096", "1.2.3:4096", "1.2.3.4:4096:1", "opencode", "4096\n"):
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 publish.parse_spec(value)
 
@@ -69,6 +70,35 @@ class Refusal(unittest.TestCase):
         self.assertIsNone(publish.refusal(head("Host: 192.168.1.107:4096"), names))
         self.assertIsNotNone(publish.refusal(head("Host: 192.168.1.108:4096"), names))
 
+    def test_machine_host_name_is_valid(self):
+        """SSH to another box and open http://pico:4096/: the browser sends the bare host name."""
+        host = socket.gethostname().lower()
+        if not host:
+            self.skipTest("no host name")
+        for h in (head(f"Host: {host}:4096"), head(f"Host: {host}.local:4096"),
+                  head(f"Host: {host.upper()}.local")):
+            with self.subTest(head=h):
+                self.assertIsNone(publish.refusal(h, NAMES))
+        self.assertIsNotNone(publish.refusal(head(f"Host: {host}.evil.com:4096"), NAMES))
+
+    def test_wildcard_bind_accepts_any_ip_literal(self):
+        for names in (publish.allowed_names("0.0.0.0"), publish.allowed_names("::")):
+            for h in (head("Host: localhost:4096"),
+                      head("Host: 192.168.1.107:4096"),
+                      head("Host: 192.168.1.107:4096", "Origin: http://192.168.1.107:4096"),
+                      head("Host: [fe80::1]:4096"),
+                      head("Host: 0.0.0.0:4096")):
+                with self.subTest(names=names, head=h):
+                    self.assertIsNone(publish.refusal(h, names))
+            for h in (head("Host: evil.com:4096"),  # DNS rebinding is still a name
+                      head("Host: localhost.evil.com:4096"),
+                      head("Host: 192.168.1.107.evil.com:4096"),
+                      head("Host: user@192.168.1.107:4096"),
+                      head("Host: 192.168.1.107:4096", "Sec-Fetch-Site: cross-site"),
+                      head("Host: 192.168.1.107:4096", "Origin: http://evil.com")):
+                with self.subTest(names=names, head=h):
+                    self.assertIsNotNone(publish.refusal(h, names))
+
     def test_hostile_requests_are_refused(self):
         for h in (head("Host: evil.com:4096"),  # DNS rebinding
                   head("Host: localhost.evil.com:4096"),
@@ -91,6 +121,7 @@ class Refusal(unittest.TestCase):
                   b"\x16\x03\x01\x00\xff\r\n\r\n"):
             with self.subTest(head=h):
                 self.assertIsNotNone(publish.refusal(h, NAMES))
+        self.assertIn("evil.com", publish.refusal(head("Host: evil.com:4096"), NAMES))
 
 
 class InsideServer:
@@ -128,8 +159,8 @@ class Session(unittest.TestCase):
         self.events = []
         self.sock_path = os.path.join(self.dir, "publish.sock")
 
-    def start(self, inside_port=None, bridge_running=True):
-        server = publish.PublishServer("127.0.0.1", 0, self.sock_path,
+    def start(self, inside_port=None, bridge_running=True, addr="127.0.0.1"):
+        server = publish.PublishServer(addr, 0, self.sock_path,
                                        log=lambda **e: self.events.append(e))
         fd = server.start()
         self.addCleanup(server.stop)
@@ -156,6 +187,13 @@ class Session(unittest.TestCase):
         self.assertTrue(self.request(req).endswith(b"hello"))
         self.assertEqual(inside.received, [req])
         self.assertEqual(self.events, [])
+
+    def test_wildcard_bind_reaches_the_sandbox(self):
+        inside = InsideServer(self)
+        self.start(inside.port, addr="0.0.0.0")
+        req = head(f"Host: {socket.gethostname().lower()}:{self.port}")
+        self.assertTrue(self.request(req).endswith(b"hello"))
+        self.assertEqual(inside.received, [req])
 
     def test_refused_host_never_reaches_inside(self):
         inside = InsideServer(self)

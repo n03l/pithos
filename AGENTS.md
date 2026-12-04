@@ -115,12 +115,13 @@ Any change that touches one of these needs a test, both a hostile case and a nor
   not learn exists).
 - **Published ports only let browsers in from their own origin.** `--publish` is command line
   only: no profile key, and `.pithos.toml` can't set it.
-  - The address is one IP literal: no host names, no `0.0.0.0` or `::`, never `PROXY_PORT`.
-    A non-loopback address prints a warning.
+  - The address is one IP literal: no host names, never `PROXY_PORT`. `0.0.0.0` or `::`
+    listens on every address. A non-loopback address prints a warning.
   - The host, never the sandbox, checks each connection's first request head before any byte
-    reaches the sandbox. It requires exactly one `Host` naming loopback or the bound address,
-    an `Origin` (if sent) equal to `http://` + `Host`, and a `Sec-Fetch-Site` (if sent) of
-    `same-origin` or `none`.
+    reaches the sandbox. It requires exactly one `Host` naming loopback, this machine's own host
+    name (bare and `.local`), or the bound address — or, with a wildcard bind, any IP literal (a
+    DNS name is the rebinding vector); an `Origin` (if sent) equal to `http://` + `Host`, and a
+    `Sec-Fetch-Site` (if sent) of `same-origin` or `none`.
   - Host sockets never enter the sandbox: the host relays bytes to a connection the bridge
     opens to `publish.sock`, which is bound alone and read-only.
   - The control channel is a `SEQPACKET` socketpair. The host only sends on it, and the bridge

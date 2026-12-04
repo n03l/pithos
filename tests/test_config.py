@@ -2480,12 +2480,14 @@ class Publish(Fixture):
         self.assertNotIn("WARNING", err)
 
     def test_non_loopback_warns(self):
-        _, err = FileNotice.dry_run(self, "--publish", "192.168.1.107:4096")
-        self.assertIn("WARNING", err)
-        self.assertIn("192.168.1.107:4096", err)
+        for value in ("192.168.1.107:4096", "0.0.0.0:4096"):
+            with self.subTest(value=value):
+                _, err = FileNotice.dry_run(self, "--publish", value)
+                self.assertIn("WARNING", err)
+                self.assertIn(value, err)
 
     def test_bad_values_stop_before_anything(self):
-        for value in ("3128", "localhost:4096", "0.0.0.0:4096"):
+        for value in ("3128", "localhost:4096", "224.0.0.1:4096"):
             with self.subTest(value=value), self.assertRaises(config.ConfigError):
                 FileNotice.dry_run(self, "--publish", value)
 

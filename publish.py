@@ -31,6 +31,7 @@ REFUSED_LOG_MAX = 200  # a flood from the LAN must not fill the session log
 STATUS_OK, STATUS_REFUSED = b"1", b"0"
 
 LOOPBACK_NAMES = ("localhost", "127.0.0.1", "::1")
+WILDCARD = ("0.0.0.0", "::")
 PORT = re.compile(r"[1-9][0-9]{0,4}")
 SPEC = re.compile(r"(?:\[(?P<v6>[0-9a-fA-F:.]+)\]|(?P<v4>[0-9.]+)):(?P<port>[^:]*)")
 REQUEST_LINE = re.compile(r"[A-Z]+ /\S* HTTP/1\.[01]")
@@ -38,7 +39,8 @@ REQUEST_LINE = re.compile(r"[A-Z]+ /\S* HTTP/1\.[01]")
 
 def parse_spec(value, reserved=()):
     """(address, port) from "PORT", "IPv4:PORT" or "[IPv6]:PORT". The address must be one IP
-    that browsers can name in a Host header: no names, no wildcard, no multicast."""
+    that browsers can name in a Host header: no names, no multicast. 0.0.0.0 and :: listen on
+    every address."""
     addr, port = "127.0.0.1", value
     if not PORT.fullmatch(value):
         m = SPEC.fullmatch(value)
@@ -51,9 +53,9 @@ def parse_spec(value, reserved=()):
             raise ConfigError(f"--publish: {clean(addr)!r} is not an IP address")
         if (ip.version == 6) != bool(m["v6"]):
             raise ConfigError("--publish: write IPv6 addresses as [ADDR]:PORT")
-        if ip.is_unspecified or ip.is_multicast:
-            raise ConfigError(f"--publish: {addr} is not a single address; give the one to "
-                              "listen on, e.g. 192.168.1.10:4096")
+        if ip.is_multicast:
+            raise ConfigError(f"--publish: {addr} is a multicast address; give the one to "
+                              "listen on, e.g. 0.0.0.0:4096")
         addr = str(ip)
     if not PORT.fullmatch(port) or int(port) > 65535:
         raise ConfigError(f"--publish: bad port {clean(port)!r}")
@@ -67,7 +69,30 @@ def is_loopback(addr):
 
 
 def allowed_names(addr):
-    return frozenset((*LOOPBACK_NAMES, addr))
+    """Host names that mean this machine: loopback, its own and mDNS host name, and the
+    address the port is bound to."""
+    names = [*LOOPBACK_NAMES, addr]
+    host = socket.gethostname().lower()
+    if host:
+        names += [host, host + ".local"]
+    return frozenset(names)
+
+
+def _name_ok(name, names):
+    """Whether a Host name is one the bound address answers to. A wildcard bind accepts any IP
+    literal, since the browser sends the address it was given; a DNS name is the rebinding
+    vector, so names stay limited to loopback and this machine's own host name."""
+    if not name:
+        return False
+    if name in names:
+        return True
+    if not any(wildcard in names for wildcard in WILDCARD):
+        return False
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 def _host_name(value):
@@ -88,8 +113,11 @@ def refusal(head, names):
             name, _, value = line.partition(":")
             headers.setdefault(name.strip().lower(), []).append(value.strip())
     hosts = headers.get("host", [])
-    if len(hosts) != 1 or _host_name(hosts[0]) not in names:
+    if len(hosts) != 1:
         return "Host is not this machine (DNS rebinding?)"
+    name = _host_name(hosts[0])
+    if not _name_ok(name, names):
+        return f"Host {clean(name or '', keep='')[:64]!r} is not this machine (DNS rebinding?)"
     origins = headers.get("origin", [])
     if len(origins) > 1 or origins and origins[0].lower() != "http://" + hosts[0].lower():
         return "cross-origin request"

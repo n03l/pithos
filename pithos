@@ -938,7 +938,7 @@ def cmd_run(args, paths):
             add_publish(plan, spec)
             if not publish.is_loopback(spec[0]):
                 note(f"WARNING: --publish {clean(args.publish)}: anyone who can reach this "
-                     f"address can use the server in the sandbox; keep its password on")
+                     f"machine can use the server in the sandbox; keep its password on")
         plan.profile = profile
         write_runtime_files(runtime, notice, describe_config(plan))
         if args.verbose or args.dry_run:

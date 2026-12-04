@@ -97,9 +97,10 @@ pithos -p opencode --publish 4096 -- opencode serve --hostname 127.0.0.1 --port 
 ```
 
 - `--publish PORT` listens on `127.0.0.1:PORT`. `--publish IP:PORT` (or `[IPv6]:PORT`)
-  listens on that address instead, for example your LAN address, and `pithos` warns: anyone who
-  can reach it can use the server, so keep its password on. Host names, `0.0.0.0` and `3128`
-  (the sandbox's proxy port) are refused.
+  listens on that address instead, for example your LAN address; `0.0.0.0:PORT` listens on
+  every address. `pithos` warns: anyone who can reach the machine can use the server, so keep
+  its password on. Host names, multicast addresses and `3128` (the sandbox's proxy port) are
+  refused.
 - The server inside must listen on `127.0.0.1` and on the same port.
 - Run one sandbox per project, each with its own port. Each project then stays in its own
   sandbox, and the browser keeps them apart because each port is its own origin.
@@ -109,11 +110,12 @@ pithos -p opencode --publish 4096 -- opencode serve --hostname 127.0.0.1 --port 
   port.
 
 Only requests a browser would send for a page loaded from that port get through. The first request
-on each connection must name this machine in `Host` (`localhost`, `127.0.0.1`, `::1` or the
-address you gave). It must not come from another origin (`Origin`) or another site
-(`Sec-Fetch-Site`). This keeps out DNS rebinding and other web pages that try to drive the agent
-through your browser. Refused requests get `403` and appear in `pithos log`. A program, unlike a
-browser, can send any header: that is what the server's own password is for.
+on each connection must name this machine in `Host` (`localhost`, `127.0.0.1`, `::1`, this
+machine's host name such as `pico` or `pico.local`, the address you gave, or any IP when you gave
+`0.0.0.0`). It must not come from another origin (`Origin`) or another site (`Sec-Fetch-Site`).
+This keeps out DNS rebinding and other web pages that try to drive the agent through your
+browser. Refused requests get `403` and appear in `pithos log`. A program, unlike a browser, can
+send any header: that is what the server's own password is for.
 
 Don't point a sandboxed project at an opencode server running on the host: that server's tools
 run outside the sandbox. Publishing works the other way round, with the server and its tools
