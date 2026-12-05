@@ -100,7 +100,7 @@ pithos -p opencode --publish 4096 -- opencode serve --hostname 127.0.0.1 --port 
   listens on that address instead, for example your LAN address; `0.0.0.0:PORT` listens on
   every address. `pithos` warns: anyone who can reach the machine can use the server, so keep
   its password on. Host names, multicast addresses and `3128` (the sandbox's proxy port) are
-  refused.
+  refused, and so is `3129` (the MCP port).
 - The server inside must listen on `127.0.0.1` and on the same port.
 - Run one sandbox per project, each with its own port. Each project then stays in its own
   sandbox, and the browser keeps them apart because each port is its own origin.
@@ -389,6 +389,34 @@ known_hosts = "~/.ssh/known_hosts"    # copied in; host keys are checked strictl
 Git then uses `ssh` through the proxy. The agent can use the key but never read it, and only
 on allowlisted hosts.
 
+## MCP servers with credentials
+
+An MCP server started by the agent runs inside the sandbox, so the agent can read anything that
+server holds: its tokens, its environment, its memory. For a server that needs a credential (say,
+one that edits your calendar), run it on the host instead and let pithos expose it:
+
+```toml
+# in your profile, not .pithos.toml
+[mcp]
+socket = "~/.local/state/mcp/mcp.sock"
+```
+
+- On the host, run one process that serves your MCP servers over MCP's Streamable HTTP
+  transport, one path each (`/calendar/mcp`), listening on that UNIX socket. Only your user can
+  connect to a UNIX socket, and no browser can.
+- In the sandbox, `http://127.0.0.1:3129/` reaches that socket. Register each server once, for
+  example `claude mcp add --transport http calendar http://127.0.0.1:3129/calendar/mcp` (in
+  opencode, a `remote` MCP entry). The agent sees an ordinary MCP server. Outside pithos the
+  entry just fails to connect.
+- The launcher relays each connection anew, so you can restart the host process during a
+  session. The socket itself is never mounted, and it may not be anywhere the sandbox can write.
+- `[mcp]` is profile-only: `.pithos.toml` can't set it.
+
+The host process runs unsandboxed as you, and the agent can call every tool it serves: expose
+only what you'd let the agent do, and use narrow scopes for its credentials. Keep its token
+files out of the profile's binds (or add them to `deny`). Secrets in `mcpServers` `env` entries
+of `~/.claude.json` are visible inside the sandbox, since the profile copies that file in.
+
 ## Security model
 
 ### What is protected, and how
@@ -405,6 +433,7 @@ on allowlisted hosts.
 | DNS rebinding, cloud metadata | A host name that resolves to a private, loopback or link-local address is refused. |
 | Domain fronting | On port 443 the TLS SNI must equal the host in `CONNECT`. |
 | Web pages driving a published server | `--publish` checks `Host`, `Origin` and `Sec-Fetch-Site` on the host, before anything reaches the sandbox. Only the command line can publish a port. |
+| MCP server credentials | `[mcp]` servers run on the host. The sandbox gets one relayed socket, never the host socket or the server's files. |
 | Host sockets (D-Bus, ssh-agent, docker, X11) | `/run`, `/tmp` and `$XDG_RUNTIME_DIR` are fresh in the sandbox. |
 | Fork bombs, runaway memory, filling `/tmp` | The sandbox runs in a systemd scope with `TasksMax`, `MemoryMax` and `CPUQuota`, plus tmpfs limits; see [Resource limits](#resource-limits). |
 | Escaping via namespaces or the terminal | `--disable-userns`, its own PID namespace, `--new-session` unless the kernel already blocks TIOCSTI. |

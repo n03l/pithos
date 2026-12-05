@@ -32,6 +32,7 @@ SANDBOX_OPENCODE_CONFIG = SANDBOX_RUN + "/opencode.json"
 SANDBOX_CLAUDE_AGENT = SANDBOX_RUN + "/claude-agent.json"
 SANDBOX_BLOCKED_FILES = SANDBOX_RUN + "/blocked-files"
 SANDBOX_LIMIT_EVENTS = SANDBOX_RUN + "/limit-events"
+SANDBOX_MCP_SOCK = SANDBOX_RUN + "/mcp.sock"
 # bridge.py probes this path (it never exists) first thing: the trace before it is bwrap's setup.
 TRACE_START = SANDBOX_RUN + "/.trace-start"
 SANDBOX_PYTHON = "/usr/bin/python3"
@@ -57,6 +58,7 @@ SCHEMA = {
     "ssh": {"key": STR, "known_hosts": STR},
     "agent": {"notice_into": STR, "connect_claude_agent": BOOL, "file_notice": BOOL},
     "limits": {key: AMOUNT for key in LIMIT_KEYS},
+    "mcp": {"socket": STR},
 }
 PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -217,7 +219,7 @@ def parse_project_file(project, raw):
     validate(data, where=PROJECT_FILE)
     if "extends" in data:
         raise ConfigError(f"{PROJECT_FILE}: 'extends' is only allowed in profiles")
-    for section in ("agent", "limits"):  # a cloned repo must not loosen these
+    for section in ("agent", "limits", "mcp"):  # a cloned repo must not loosen these
         if section in data:
             raise ConfigError(f"{PROJECT_FILE}: '{section}' is only allowed in profiles")
     return data

@@ -31,16 +31,19 @@ Flat on purpose: no package directory. Use only the Python standard library (3.1
 - `publish.py`: `--publish`, host side. It parses the value, checks the first request head of
   each connection, and pairs it with a connection the bridge opens to `publish.sock`
   (`PublishServer`).
+- `mcp.py`: `[mcp]`, host side. `McpRelay` listens on `mcp.sock` in the runtime dir and relays
+  each connection to the profile's `mcp.socket`, connecting anew each time.
 - `bridge.py`: runs inside the sandbox under `/usr/bin/python3 -I`. It makes the trace start
-  probe (`TRACE_START`), sets the rlimits, relays `127.0.0.1:3128` to the proxy socket, answers
-  `--publish` tokens, then execs the command. Keep it tiny and stdlib-only.
+  probe (`TRACE_START`), sets the rlimits, relays `127.0.0.1:3128` to the proxy socket (and
+  `127.0.0.1:3129` to `mcp.sock` with `[mcp]`), answers `--publish` tokens, then execs the
+  command. Keep it tiny and stdlib-only.
 - `profiles/*.toml`: default profiles (`base`, `claude`, `opencode`, `opencode-claude`).
   `install.sh` copies them to `~/.config/pithos/` and never overwrites the copies there.
 - `opencode-plugin/pithos-lock`: optional opencode TUI plugin (TypeScript, not part of the
   launcher) that shows a lock when `PITHOS=1` and `/run/pithos/blocked-hosts` exists. It relies
   on both: keep them if you change the environment or the mounts. Users copy it into
   `~/.config/opencode/plugins/` (README), never symlink it.
-- `tests/`: unit tests (`test_config.py`, `test_proxy.py`, `test_publish.py`), the escape suite
+- `tests/`: unit tests (`test_config.py`, `test_proxy.py`, `test_publish.py`, `test_mcp.py`), the escape suite
   (`escape_suite.sh` runs inside the sandbox, `run_escape_suite.sh` drives it from the host) and
   `stress_limits.py`, a bounded end-to-end stress test of the scope limits (fork storm, OOM kill,
   reserved address space, tmpfs, CPU quota, signals, concurrent sessions).
@@ -115,7 +118,7 @@ Any change that touches one of these needs a test, both a hostile case and a nor
   not learn exists).
 - **Published ports only let browsers in from their own origin.** `--publish` is command line
   only: no profile key, and `.pithos.toml` can't set it.
-  - The address is one IP literal: no host names, never `PROXY_PORT`. `0.0.0.0` or `::`
+  - The address is one IP literal: no host names, never `PROXY_PORT` or `MCP_PORT`. `0.0.0.0` or `::`
     listens on every address. A non-loopback address prints a warning.
   - The host, never the sandbox, checks each connection's first request head before any byte
     reaches the sandbox. It requires exactly one `Host` naming loopback, this machine's own host
@@ -128,6 +131,10 @@ Any change that touches one of these needs a test, both a hostile case and a nor
     closes it before exec.
   - Tokens pair connections; they are not secrets, because the agent can take the bridge's fds.
   - Pending and open connections are capped, and so are the refusals logged.
+- **MCP credentials stay on the host.** `[mcp]` is profile-only. Only the launcher's `mcp.sock`
+  is bound, alone and read-only; the host socket is never mounted. The launcher connects to it
+  by path, so `add_mcp` refuses a socket inside any writable bind (by path or realpath): the
+  sandbox could swap it for a link to another host socket. `--publish` can't take `3129`.
 - **Approvals only come from outside the sandbox.** `pithos allow` writes
   `sessions/<session>.json` and `allowed.json` in the state dir, and nothing else feeds
   `LiveAllowlist`. Approved hosts pass the same proxy checks as listed ones:

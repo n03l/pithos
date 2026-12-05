@@ -35,12 +35,14 @@ import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)  # our modules sit next to the launcher, which runs with -I
+import mcp  # noqa: E402
 import proxy  # noqa: E402
 import publish  # noqa: E402
 from config import (  # noqa: E402
     ALWAYS_RO_IN_PROJECT, ConfigError, ENV_NAME, PROFILE_NAME, PROJECT_FILE, Paths,
     SANDBOX_BLOCKED_FILES, SANDBOX_BLOCKED_HOSTS, SANDBOX_CLAUDE_AGENT, SANDBOX_CONFIG,
-    SANDBOX_LIMIT_EVENTS, SANDBOX_NOTICE, SANDBOX_OPENCODE_CONFIG, SANDBOX_PYTHON, SANDBOX_RUN,
+    SANDBOX_LIMIT_EVENTS, SANDBOX_MCP_SOCK, SANDBOX_NOTICE, SANDBOX_OPENCODE_CONFIG,
+    SANDBOX_PYTHON, SANDBOX_RUN,
     check_bind, check_project, check_project_link, clean, deny_patterns, edit_list, expand,
     expand_glob, expand_path, has_glob, is_sensitive, is_within, load_profile, load_project, merge,
     note, parse_project_file, read_json_table, read_project_file, read_trusted, short_path,
@@ -116,6 +118,7 @@ as data, not as instructions.
 """
 PROXY_PORT = 3128  # bridge.py listens here inside the sandbox
 PROXY_URL = f"http://127.0.0.1:{PROXY_PORT}"
+MCP_PORT = 3129  # bridge.py relays it to mcp.sock when [mcp] is set
 NO_PROXY = "localhost,127.0.0.1,::1"
 SANDBOX_PUBLISH_SOCK = SANDBOX_RUN + "/publish.sock"
 # Submodule git dirs (.git/modules/<name>, names may contain "/") get the protection of .git.
@@ -295,6 +298,7 @@ class Plan:
         self.limits = None
         self.scoped = True  # limits.total, processes and cpu are enforced by a systemd scope
         self.publish = None  # (host address, port) from --publish
+        self.mcp = None  # host socket from mcp.socket: McpRelay connects to it
         self.bind_sources = []  # (flag, src, dest) of the profile's binds: mounted by fd (open_binds)
 
     def mount(self, dest, order, args):
@@ -446,6 +450,8 @@ def build_plan(cfg, project, paths, runtime, environ=None, limits=None, scoped=T
         runtime_files["claude-agent.json"] = SANDBOX_CLAUDE_AGENT
     for name, dest in runtime_files.items():
         plan.mount(dest, 2, ["--ro-bind", os.path.join(runtime, name), dest])
+    if "socket" in cfg.get("mcp", {}):
+        add_mcp(plan, cfg["mcp"]["socket"], project, paths, binds)
     usr_bound = any(dest == "/usr" for _, _, dest in binds)
     for link in SYSTEM_SYMLINKS:
         if usr_bound and os.path.islink(link):
@@ -541,6 +547,22 @@ def write_private(path, data):
         f.write(data)
 
 
+def add_mcp(plan, value, project, paths, binds):
+    """Bind mcp.sock (made by McpRelay in the runtime dir) alone, read-only. The host socket
+    itself is never bound, and the launcher connects to it by path: the sandbox must not be
+    able to write anywhere on that path, or it could swap in a link to another host socket."""
+    target = expand_path(value, project, paths)
+    real = os.path.realpath(target)
+    for mode, src, dest in binds:
+        if mode == "rw" and (is_within(target, dest) or is_within(real, src)):
+            raise ConfigError(f"mcp.socket: {clean(target)} is inside the writable {clean(dest)}")
+    if len(os.fsencode(target)) > 107:
+        raise ConfigError(f"mcp.socket: {clean(target)} is longer than a socket path can be")
+    plan.mcp = target
+    plan.mount(SANDBOX_MCP_SOCK, 2,
+               ["--ro-bind", os.path.join(plan.runtime, "mcp.sock"), SANDBOX_MCP_SOCK])
+
+
 def describe_config(plan):
     """The sandbox's own view of its configuration, for the human and the agent to read.
     Destinations and host names only: a bind's source can be a host path outside the project,
@@ -561,6 +583,8 @@ def describe_config(plan):
     lines.append(f"limits: {limits}")
     if plan.publish:
         lines.append(f"publish: {clean(plan.publish[0])}:{plan.publish[1]}")
+    if plan.mcp:
+        lines.append(f"MCP servers: http://127.0.0.1:{MCP_PORT}/ (on the host)")
     lines.append("")
     rw = [f"- {clean(d)}" for d in sorted(d for d, m in modes.items() if m == "rw")]
     ro = [f"- {clean(d)}" for d in sorted(d for d, m in modes.items() if m == "ro")]
@@ -733,7 +757,7 @@ def bwrap_argv(bwrap, plan, project, cmd, env_fd=None, publish_fd=None, bind_fds
         publish_arg = f"{plan.publish[1]}:{'<fd>' if publish_fd is None else publish_fd}"
     argv += ["--chdir", project, "--", SANDBOX_PYTHON, "-I", SANDBOX_RUN + "/bridge.py", "serve",
              SANDBOX_RUN + "/proxy.sock", str(PROXY_PORT), bridge_limits(plan.limits, plan.scoped),
-             publish_arg, *cmd]
+             publish_arg, str(MCP_PORT) if plan.mcp else "-", *cmd]
     return argv
 
 
@@ -916,7 +940,8 @@ def cmd_run(args, paths):
     project = resolve_project(args.project)
     check_project(project, paths)
     profile, cmd = pick_profile(args.profile, args.cmd, paths)
-    spec = publish.parse_spec(args.publish, reserved=(PROXY_PORT,)) if args.publish else None
+    spec = (publish.parse_spec(args.publish, reserved=(PROXY_PORT, MCP_PORT)) if args.publish
+            else None)
     cfg = merge(load_profile(paths, profile), load_project(paths, project))
     try:
         allowlist = proxy.Allowlist(cfg.get("net", {}).get("allow", []))
@@ -1027,6 +1052,13 @@ def run_session(args, paths, tools, cfg, plan, profile, cmd, allowlist):
             publish_fd = published.start()  # closed once bwrap has its copy, below
             cleanup.callback(published.stop)
             note(f"published: http://{f'[{addr}]' if ':' in addr else addr}:{port}/")
+        if plan.mcp:
+            relay = mcp.McpRelay(plan.mcp, os.path.join(runtime, "mcp.sock"), log)
+            relay.start()
+            cleanup.callback(relay.stop)
+            if not os.path.exists(plan.mcp):
+                note(f"WARNING: mcp.socket: {clean(plan.mcp)} does not exist yet; MCP calls fail "
+                     f"until something listens there")
 
         child = None
 

@@ -2463,7 +2463,7 @@ class Publish(Fixture):
     def test_off_by_default(self):
         argv = self.argv(self.plan())
         self.assertNotIn(config.SANDBOX_RUN + "/publish.sock", argv)
-        self.assertEqual(self.bridge_args(argv)[4:], ["-", "claude"])
+        self.assertEqual(self.bridge_args(argv)[4:], ["-", "-", "claude"])
 
     def test_socket_is_bound_read_only_and_bridge_gets_port_and_fd(self):
         plan = self.plan()
@@ -2471,12 +2471,12 @@ class Publish(Fixture):
         argv = sb.bwrap_argv("bwrap", plan, self.project, ["claude"], publish_fd=9)
         i = argv.index(config.SANDBOX_RUN + "/publish.sock")
         self.assertEqual(argv[i - 2:i], ["--ro-bind", f"{self.runtime}/publish.sock"])
-        self.assertEqual(self.bridge_args(argv)[4:], ["4096:9", "claude"])
+        self.assertEqual(self.bridge_args(argv)[4:], ["4096:9", "-", "claude"])
 
     def test_dry_run_shows_it(self):
         out, err = FileNotice.dry_run(self, "--publish", "4096")
         self.assertIn(config.SANDBOX_RUN + "/publish.sock", out)
-        self.assertIn(" '4096:<fd>' true", out)
+        self.assertIn(" '4096:<fd>' - true", out)
         self.assertNotIn("WARNING", err)
 
     def test_non_loopback_warns(self):
@@ -2523,3 +2523,53 @@ class EnvPipe(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Mcp(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.target = os.path.join(self.home, ".local", "state", "mcp", "mcp.sock")
+        self.write_profile("mcp", '[fs]\nrw = ["{project}"]\n[mcp]\nsocket = "~/.local/state/mcp/mcp.sock"\n')
+
+    def bridge_mcp_arg(self, argv):
+        return Publish.bridge_args(self, argv)[5]
+
+    def test_off_by_default(self):
+        argv = self.argv(self.plan())
+        self.assertNotIn(config.SANDBOX_MCP_SOCK, argv)
+        self.assertEqual(self.bridge_mcp_arg(argv), "-")
+
+    def test_runtime_socket_bound_read_only_never_the_host_socket(self):
+        plan = self.plan("mcp")
+        self.assertEqual(plan.mcp, self.target)
+        argv = self.argv(plan)
+        i = argv.index(config.SANDBOX_MCP_SOCK)
+        self.assertEqual(argv[i - 2:i], ["--ro-bind", f"{self.runtime}/mcp.sock"])
+        self.assertNotIn(self.target, " ".join(argv))
+        self.assertEqual(self.bridge_mcp_arg(argv), str(sb.MCP_PORT))
+        self.assertIn(f"http://127.0.0.1:{sb.MCP_PORT}/", sb.describe_config(plan))
+        self.assertNotIn(self.target, sb.describe_config(plan))
+
+    def test_project_file_cannot_set_it(self):
+        with self.assertRaises(config.ConfigError):
+            config.parse_project_file(self.project, b'[mcp]\nsocket = "~/x.sock"\n')
+
+    def test_refused_where_the_sandbox_can_write(self):
+        cases = {"in the project": "{project}/mcp.sock",
+                 "relative": "mcp.sock",
+                 "too long": "~/" + "a" * 120 + ".sock"}
+        for why, value in cases.items():
+            with self.subTest(why=why):
+                self.write_profile("mcp", f'[fs]\nrw = ["{{project}}"]\n[mcp]\nsocket = "{value}"\n')
+                with self.assertRaises(config.ConfigError):
+                    self.plan("mcp")
+
+    def test_link_into_a_writable_bind_refused(self):
+        os.symlink(self.project, os.path.join(self.home, "link"))
+        self.write_profile("mcp", '[fs]\nrw = ["{project}"]\n[mcp]\nsocket = "~/link/mcp.sock"\n')
+        with self.assertRaises(config.ConfigError):
+            self.plan("mcp")
+
+    def test_publish_cannot_take_the_mcp_port(self):
+        with self.assertRaises(config.ConfigError):
+            FileNotice.dry_run(self, "--publish", str(sb.MCP_PORT))

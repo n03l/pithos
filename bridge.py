@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Runs inside the sandbox (stdlib only, started with /usr/bin/python3 -I).
 
-  bridge.py serve SOCK PORT LIMITS PUBLISH CMD...
+  bridge.py serve SOCK PORT LIMITS PUBLISH MCP CMD...
                                     set the rlimits in LIMITS ("core=0,nproc=N,data=N"),
                                     listen on 127.0.0.1:PORT, relay each connection to the
                                     proxy UNIX socket SOCK, then exec CMD. PUBLISH is "-" or
                                     "PORT:FD": for each token read on the control socket FD,
-                                    connect 127.0.0.1:PORT and publish.sock (see publish.py)
+                                    connect 127.0.0.1:PORT and publish.sock (see publish.py).
+                                    MCP is "-" or a PORT relayed to mcp.sock (see mcp.py)
   bridge.py connect HOST PORT       ssh ProxyCommand: CONNECT through 127.0.0.1:3128, pipe stdio
 """
 
@@ -19,6 +20,7 @@ import threading
 PROXY_PORT = 3128
 TRACE_START = "/run/pithos/.trace-start"
 PUBLISH_SOCK = "/run/pithos/publish.sock"
+MCP_SOCK = "/run/pithos/mcp.sock"
 TOKEN_LEN = 16
 RLIMITS = {"core": resource.RLIMIT_CORE, "nproc": resource.RLIMIT_NPROC,
            "data": resource.RLIMIT_DATA}
@@ -103,7 +105,21 @@ def publish_loop(fd, sock_path, port):
             pass  # the host closed it: the session is ending
 
 
-def serve(sock_path, port, limits, publish, cmd):
+def _listen(port):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", port))
+    listener.listen(128)
+    return listener
+
+
+def _accept_loop(listener, sock_path):
+    while True:
+        client, _ = listener.accept()
+        threading.Thread(target=_relay, args=(client, sock_path), daemon=True).start()
+
+
+def serve(sock_path, port, limits, publish, mcp_port, cmd):
     apply_limits(limits)
     # A lookup that always fails: in the launcher's trace it marks where bwrap's own setup
     # ends and the sandbox begins (pithos.TRACE_START).
@@ -111,10 +127,8 @@ def serve(sock_path, port, limits, publish, cmd):
         os.stat(TRACE_START)
     except OSError:
         pass
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", port))
-    listener.listen(128)
+    listener = _listen(port)
+    mcp_listener = _listen(mcp_port) if mcp_port else None
     # Double fork: the relay is reparented to the sandbox init, not to CMD, and dies
     # with the sandbox's PID namespace when CMD exits.
     pid = os.fork()
@@ -127,11 +141,14 @@ def serve(sock_path, port, limits, publish, cmd):
         if publish:
             threading.Thread(target=publish_loop, args=(publish[1], PUBLISH_SOCK, publish[0]),
                              daemon=True).start()
-        while True:
-            client, _ = listener.accept()
-            threading.Thread(target=_relay, args=(client, sock_path), daemon=True).start()
+        if mcp_listener:
+            threading.Thread(target=_accept_loop, args=(mcp_listener, MCP_SOCK),
+                             daemon=True).start()
+        _accept_loop(listener, sock_path)
     os.waitpid(pid, 0)
     listener.close()
+    if mcp_listener:
+        mcp_listener.close()
     if publish:
         os.close(publish[1])  # only the relay keeps the control channel
     try:
@@ -174,8 +191,9 @@ def connect(host, port):
 
 
 def main(argv):
-    if len(argv) >= 6 and argv[0] == "serve":
-        serve(argv[1], int(argv[2]), argv[3], parse_publish(argv[4]), argv[5:])
+    if len(argv) >= 7 and argv[0] == "serve":
+        mcp_port = None if argv[5] == "-" else int(argv[5])
+        serve(argv[1], int(argv[2]), argv[3], parse_publish(argv[4]), mcp_port, argv[6:])
     elif len(argv) == 3 and argv[0] == "connect":
         connect(argv[1], int(argv[2]))
     else:

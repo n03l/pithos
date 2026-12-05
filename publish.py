@@ -60,7 +60,8 @@ def parse_spec(value, reserved=()):
     if not PORT.fullmatch(port) or int(port) > 65535:
         raise ConfigError(f"--publish: bad port {clean(port)!r}")
     if int(port) in reserved:
-        raise ConfigError(f"--publish: port {port} is the sandbox's proxy port; pick another")
+        raise ConfigError(f"--publish: port {port} is taken inside the sandbox (proxy or MCP); "
+                          "pick another")
     return addr, int(port)
 
 

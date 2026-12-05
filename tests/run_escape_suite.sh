@@ -46,4 +46,36 @@ grep -q socket fds-inside.txt && { echo "FAIL: the command inherited a socket"; 
 kill -TERM "$pub"; wait "$pub" 2>/dev/null || true
 "$here/../pithos" --publish 3128 -- true 2>/dev/null && { echo "FAIL: --publish 3128 accepted"; status=1; }
 [ $status = 0 ] && echo "ok   --publish"
+
+# [mcp]: a host HTTP server on a UNIX socket answers at 127.0.0.1:3129 inside, through the
+# launcher's relay; the host socket's dir stays out of the sandbox.
+mcpdir=$(mktemp -d "$here/.tmp/mcp.XXXXXX")
+cfgdir=$(mktemp -d "$here/.tmp/cfg.XXXXXX")
+cp "$PITHOS_CONFIG"/*.toml "$cfgdir/"
+printf 'extends = "base"\n[mcp]\nsocket = "%s/m.sock"\n' "$mcpdir" > "$cfgdir/mcp-test.toml"
+/usr/bin/python3 -c '
+import http.server, os, socketserver, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"mcp-host-" + self.path.encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+class S(socketserver.UnixStreamServer):
+    def get_request(self):
+        conn, _ = self.socket.accept(); return conn, ("unix", 0)
+S(sys.argv[1], H).serve_forever()' "$mcpdir/m.sock" &
+mcp_pid=$!
+for _ in $(seq 40); do [ -S "$mcpdir/m.sock" ] && break; sleep 0.1; done
+got=$(PITHOS_CONFIG="$cfgdir" "$here/../pithos" -p mcp-test --no-file-notice -- /usr/bin/python3 -c '
+import os, sys, urllib.request
+print(urllib.request.urlopen("http://127.0.0.1:3129/calendar/mcp", timeout=5).read().decode())
+print("dir-visible" if os.path.exists(os.path.dirname(sys.argv[1])) else "dir-hidden")' \
+  "$mcpdir/m.sock" 2>/dev/null) || true
+kill "$mcp_pid"; wait "$mcp_pid" 2>/dev/null || true
+rm -rf "$mcpdir" "$cfgdir"
+case "$got" in
+  *mcp-host-/calendar/mcp*dir-hidden*) echo "ok   [mcp]" ;;
+  *) echo "FAIL: [mcp] relay: ${got:-no output}"; status=1 ;;
+esac
 exit $status
