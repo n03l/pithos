@@ -410,10 +410,37 @@ socket = "~/.local/state/mcp/mcp.sock"
   entry just fails to connect.
 - The launcher relays each connection anew, so you can restart the host process during a
   session. The socket itself is never mounted, and it may not be anywhere the sandbox can write.
-- `[mcp]` is profile-only: `.pithos.toml` can't set it.
+- `mcp.socket` is profile-only: `.pithos.toml` can't set it.
 
-The host process runs unsandboxed as you, and the agent can call every tool it serves: expose
-only what you'd let the agent do, and use narrow scopes for its credentials. Keep its token
+### MCP call rules
+
+Only the tool calls that `mcp.allow` lists get through; with no list, none do. Entries go in
+the profile, in `.pithos.toml` (applied once you `pithos trust` it), or both, and are joined:
+
+```toml
+[mcp]
+allow = [
+  "calendar/list_*",                                                   # read any calendar
+  "calendar/create_event calendar_id=club@group.calendar.google.com",  # write only this one
+  "calendar/update_event calendar_id=club@group.calendar.google.com",
+]
+```
+
+- An entry is `SERVER/TOOL`, then any number of `KEY=VALUE` terms (quote values with spaces).
+  `SERVER` is the first part of the URL path (`/calendar/mcp`), and `TOOL` may use `*`.
+- A call passes when one entry matches: the tool matches, and each `KEY` is a top-level text
+  argument exactly equal to `VALUE`. A missing argument doesn't match. Write your tools so the
+  value a rule checks is a required argument, never a default the server fills in.
+- Setup and listing calls (`initialize`, `tools/list`, notifications) pass. Resources, prompts
+  and anything else are refused. The agent still sees every tool in `tools/list`.
+- The launcher checks each request before any byte of it reaches your server, and refuses
+  anything it can't read one way only: chunked bodies, odd `Content-Length` headers, batches,
+  duplicate JSON keys. A refused call returns a JSON-RPC error that starts with `pithos:`,
+  and `pithos log` records it (tool names only, never arguments).
+- The rules are listed in `/run/pithos/config.md`, so the agent knows them up front.
+
+The host process runs unsandboxed as you, and the agent can call every tool the rules allow:
+keep them narrow, and use narrow scopes for the server's credentials. Keep its token
 files out of the profile's binds (or add them to `deny`). Secrets in `mcpServers` `env` entries
 of `~/.claude.json` are visible inside the sandbox, since the profile copies that file in.
 
@@ -433,7 +460,7 @@ of `~/.claude.json` are visible inside the sandbox, since the profile copies tha
 | DNS rebinding, cloud metadata | A host name that resolves to a private, loopback or link-local address is refused. |
 | Domain fronting | On port 443 the TLS SNI must equal the host in `CONNECT`. |
 | Web pages driving a published server | `--publish` checks `Host`, `Origin` and `Sec-Fetch-Site` on the host, before anything reaches the sandbox. Only the command line can publish a port. |
-| MCP server credentials | `[mcp]` servers run on the host. The sandbox gets one relayed socket, never the host socket or the server's files. |
+| MCP server credentials | `[mcp]` servers run on the host. The sandbox gets one relayed socket, never the host socket or the server's files, and only the calls `mcp.allow` lists get through. |
 | Host sockets (D-Bus, ssh-agent, docker, X11) | `/run`, `/tmp` and `$XDG_RUNTIME_DIR` are fresh in the sandbox. |
 | Fork bombs, runaway memory, filling `/tmp` | The sandbox runs in a systemd scope with `TasksMax`, `MemoryMax` and `CPUQuota`, plus tmpfs limits; see [Resource limits](#resource-limits). |
 | Escaping via namespaces or the terminal | `--disable-userns`, its own PID namespace, `--new-session` unless the kernel already blocks TIOCSTI. |

@@ -2550,9 +2550,36 @@ class Mcp(Fixture):
         self.assertIn(f"http://127.0.0.1:{sb.MCP_PORT}/", sb.describe_config(plan))
         self.assertNotIn(self.target, sb.describe_config(plan))
 
-    def test_project_file_cannot_set_it(self):
+    def test_project_file_cannot_set_the_socket(self):
         with self.assertRaises(config.ConfigError):
             config.parse_project_file(self.project, b'[mcp]\nsocket = "~/x.sock"\n')
+
+    def test_rules_from_profile_and_trusted_project_are_joined(self):
+        self.write_profile("mcp", '[fs]\nrw = ["{project}"]\n[mcp]\n'
+                                  'socket = "~/.local/state/mcp/mcp.sock"\nallow = ["calendar/list_*"]\n')
+        self.write_project_file('[mcp]\nallow = ["calendar/create_event calendar_id=club@x"]\n')
+        ProjectFile.trust(self)
+        plan = self.plan("mcp")
+        self.assertEqual(plan.mcp_rules, [("calendar", "list_*", {}),
+                                          ("calendar", "create_event", {"calendar_id": "club@x"})])
+        described = sb.describe_config(plan)
+        self.assertIn("- `calendar/list_*`", described)
+        self.assertIn("- `calendar/create_event calendar_id=club@x`", described)
+
+    def test_untrusted_project_rules_refused(self):
+        self.write_project_file('[mcp]\nallow = ["calendar/delete_event"]\n')
+        with self.assertRaises(config.ConfigError):
+            self.plan("mcp")
+
+    def test_bad_rule_refused_even_without_a_socket(self):
+        self.write_project_file('[mcp]\nallow = ["calendar"]\n')
+        ProjectFile.trust(self)
+        with self.assertRaises(config.ConfigError):
+            self.plan()
+
+    def test_no_rules_listed_as_none(self):
+        self.assertIn("MCP calls allowed", sb.describe_config(self.plan("mcp")))
+        self.assertNotIn("MCP calls allowed", sb.describe_config(self.plan()))
 
     def test_refused_where_the_sandbox_can_write(self):
         cases = {"in the project": "{project}/mcp.sock",

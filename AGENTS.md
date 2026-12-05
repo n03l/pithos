@@ -131,10 +131,20 @@ Any change that touches one of these needs a test, both a hostile case and a nor
     closes it before exec.
   - Tokens pair connections; they are not secrets, because the agent can take the bridge's fds.
   - Pending and open connections are capped, and so are the refusals logged.
-- **MCP credentials stay on the host.** `[mcp]` is profile-only. Only the launcher's `mcp.sock`
-  is bound, alone and read-only; the host socket is never mounted. The launcher connects to it
-  by path, so `add_mcp` refuses a socket inside any writable bind (by path or realpath): the
-  sandbox could swap it for a link to another host socket. `--publish` can't take `3129`.
+- **MCP credentials stay on the host, and calls fail closed.** `mcp.socket` is profile-only.
+  Only the launcher's `mcp.sock` is bound, alone and read-only; the host socket is never
+  mounted. The launcher connects to it by path, so `add_mcp` refuses a socket inside any
+  writable bind (by path or realpath): the sandbox could swap it for a link to another host
+  socket. `--publish` can't take `3129`.
+  - `mcp.allow` may come from `.pithos.toml` (trusted by digest) and is joined with the
+    profile's. No entries: no `tools/call` passes. Methods other than `initialize`, `ping`,
+    `tools/list`, `notifications/*` and client responses are refused.
+  - A `KEY=VALUE` term matches only a present top-level string argument equal to `VALUE`.
+  - `McpRelay` parses each request strictly before sending any byte of it: CRLF only, no
+    obs-fold or control or high bytes, no `Transfer-Encoding`, exactly one digits-only
+    `Content-Length` on `POST`, none on `GET`/`DELETE`, one JSON object without duplicate keys
+    or `NaN`. Allowed requests go on as their original bytes. A refusal is answered by the
+    relay and closes the connection. Logs name the tool, never the arguments.
 - **Approvals only come from outside the sandbox.** `pithos allow` writes
   `sessions/<session>.json` and `allowed.json` in the state dir, and nothing else feeds
   `LiveAllowlist`. Approved hosts pass the same proxy checks as listed ones:

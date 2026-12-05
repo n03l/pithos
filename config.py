@@ -58,7 +58,7 @@ SCHEMA = {
     "ssh": {"key": STR, "known_hosts": STR},
     "agent": {"notice_into": STR, "connect_claude_agent": BOOL, "file_notice": BOOL},
     "limits": {key: AMOUNT for key in LIMIT_KEYS},
-    "mcp": {"socket": STR},
+    "mcp": {"socket": STR, "allow": LIST},
 }
 PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -219,9 +219,11 @@ def parse_project_file(project, raw):
     validate(data, where=PROJECT_FILE)
     if "extends" in data:
         raise ConfigError(f"{PROJECT_FILE}: 'extends' is only allowed in profiles")
-    for section in ("agent", "limits", "mcp"):  # a cloned repo must not loosen these
+    for section in ("agent", "limits"):  # a cloned repo must not loosen these
         if section in data:
             raise ConfigError(f"{PROJECT_FILE}: '{section}' is only allowed in profiles")
+    if "socket" in data.get("mcp", {}):  # where the relay connects on the host
+        raise ConfigError(f"{PROJECT_FILE}: 'mcp.socket' is only allowed in profiles")
     return data
 
 
@@ -385,6 +387,34 @@ def trust_project(paths, project, raw):
     trusted[project] = hashlib.sha256(raw).hexdigest()
     os.makedirs(paths.state, mode=0o700, exist_ok=True)
     write_private_json(paths.trusted, trusted)
+
+
+# -- MCP call rules --------------------------------------------------------------------
+
+MCP_SERVER = re.compile(r"[A-Za-z0-9_.-]+")
+MCP_TOOL = re.compile(r"[A-Za-z0-9_.*-]+")
+
+
+def parse_mcp_rules(entries):
+    """mcp.allow entries ("SERVER/TOOL KEY=VALUE ...") as [(server, tool_glob, {key: value})]."""
+    rules = []
+    for entry in entries:
+        where = f"mcp.allow: {clean(entry, keep='')!r}"
+        try:
+            parts = shlex.split(entry)
+        except ValueError as e:
+            raise ConfigError(f"{where}: {e}")
+        server, slash, tool = parts[0].partition("/") if parts else ("", "", "")
+        if not (slash and MCP_SERVER.fullmatch(server) and MCP_TOOL.fullmatch(tool)):
+            raise ConfigError(f"{where}: expected SERVER/TOOL, then KEY=VALUE terms")
+        cond = {}
+        for term in parts[1:]:
+            key, eq, value = term.partition("=")
+            if not eq or not ENV_NAME.match(key) or key in cond:
+                raise ConfigError(f"{where}: bad or repeated term {clean(term, keep='')!r}")
+            cond[key] = value
+        rules.append((server, tool, cond))
+    return rules
 
 
 # -- paths -----------------------------------------------------------------------------

@@ -48,15 +48,16 @@ kill -TERM "$pub"; wait "$pub" 2>/dev/null || true
 [ $status = 0 ] && echo "ok   --publish"
 
 # [mcp]: a host HTTP server on a UNIX socket answers at 127.0.0.1:3129 inside, through the
-# launcher's relay; the host socket's dir stays out of the sandbox.
+# launcher's relay, for the calls mcp.allow lists; the host socket's dir stays out of the sandbox.
 mcpdir=$(mktemp -d "$here/.tmp/mcp.XXXXXX")
 cfgdir=$(mktemp -d "$here/.tmp/cfg.XXXXXX")
 cp "$PITHOS_CONFIG"/*.toml "$cfgdir/"
-printf 'extends = "base"\n[mcp]\nsocket = "%s/m.sock"\n' "$mcpdir" > "$cfgdir/mcp-test.toml"
+printf 'extends = "base"\n[mcp]\nsocket = "%s/m.sock"\nallow = ["calendar/list_events"]\n' "$mcpdir" > "$cfgdir/mcp-test.toml"
 /usr/bin/python3 -c '
 import http.server, os, socketserver, sys
 class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
         body = b"mcp-host-" + self.path.encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
         self.wfile.write(body)
@@ -68,14 +69,20 @@ S(sys.argv[1], H).serve_forever()' "$mcpdir/m.sock" &
 mcp_pid=$!
 for _ in $(seq 40); do [ -S "$mcpdir/m.sock" ] && break; sleep 0.1; done
 got=$(PITHOS_CONFIG="$cfgdir" "$here/../pithos" -p mcp-test --no-file-notice -- /usr/bin/python3 -c '
-import os, sys, urllib.request
-print(urllib.request.urlopen("http://127.0.0.1:3129/calendar/mcp", timeout=5).read().decode())
+import json, os, sys, urllib.request
+def call(tool):
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool}}
+    req = urllib.request.Request("http://127.0.0.1:3129/calendar/mcp", json.dumps(msg).encode(),
+                                 {"Content-Type": "application/json"})
+    return urllib.request.urlopen(req, timeout=5).read().decode()
+print(call("list_events"))
+print("refused" if "pithos:" in call("delete_event") else "delete-passed")
 print("dir-visible" if os.path.exists(os.path.dirname(sys.argv[1])) else "dir-hidden")' \
   "$mcpdir/m.sock" 2>/dev/null) || true
 kill "$mcp_pid"; wait "$mcp_pid" 2>/dev/null || true
 rm -rf "$mcpdir" "$cfgdir"
 case "$got" in
-  *mcp-host-/calendar/mcp*dir-hidden*) echo "ok   [mcp]" ;;
+  *mcp-host-/calendar/mcp*refused*dir-hidden*) echo "ok   [mcp]" ;;
   *) echo "FAIL: [mcp] relay: ${got:-no output}"; status=1 ;;
 esac
 exit $status

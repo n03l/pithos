@@ -45,7 +45,7 @@ from config import (  # noqa: E402
     SANDBOX_PYTHON, SANDBOX_RUN,
     check_bind, check_project, check_project_link, clean, deny_patterns, edit_list, expand,
     expand_glob, expand_path, has_glob, is_sensitive, is_within, load_profile, load_project, merge,
-    note, parse_project_file, read_json_table, read_project_file, read_trusted, short_path,
+    note, parse_mcp_rules, parse_project_file, read_json_table, read_project_file, read_trusted, short_path,
     trust_project, write_private_json, write_project_file,
 )
 from resources import (  # noqa: E402
@@ -299,6 +299,8 @@ class Plan:
         self.scoped = True  # limits.total, processes and cpu are enforced by a systemd scope
         self.publish = None  # (host address, port) from --publish
         self.mcp = None  # host socket from mcp.socket: McpRelay connects to it
+        self.mcp_allow = []  # mcp.allow as written, for config.md
+        self.mcp_rules = []  # parsed mcp.allow, for McpRelay
         self.bind_sources = []  # (flag, src, dest) of the profile's binds: mounted by fd (open_binds)
 
     def mount(self, dest, order, args):
@@ -450,6 +452,8 @@ def build_plan(cfg, project, paths, runtime, environ=None, limits=None, scoped=T
         runtime_files["claude-agent.json"] = SANDBOX_CLAUDE_AGENT
     for name, dest in runtime_files.items():
         plan.mount(dest, 2, ["--ro-bind", os.path.join(runtime, name), dest])
+    plan.mcp_allow = list(cfg.get("mcp", {}).get("allow", []))
+    plan.mcp_rules = parse_mcp_rules(plan.mcp_allow)  # checked even with no socket to use them
     if "socket" in cfg.get("mcp", {}):
         add_mcp(plan, cfg["mcp"]["socket"], project, paths, binds)
     usr_bound = any(dest == "/usr" for _, _, dest in binds)
@@ -592,10 +596,14 @@ def describe_config(plan):
     memory = [f"- {clean(d)} ({describe_amount('tmpfs', size)})" if size else f"- {clean(d)}"
               for d, size in sorted(plan.tmpfs.items()) if d != "/run"]
     hosts = [f"- {clean(h)}" for h in plan.hosts] or ["- none"]
+    calls = [f"- `{clean(e, keep='')}`" for e in plan.mcp_allow] or ["- none"]
     lines += section("writable (a few are pinned so they can't be renamed away)", rw)
     lines += section("read-only", ro)
     lines += section("empty, in memory", memory)
     lines += section("allowed hosts", hosts)
+    if plan.mcp:
+        lines += section("MCP calls allowed (SERVER/TOOL, then required string arguments)",
+                         calls)
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -1053,7 +1061,8 @@ def run_session(args, paths, tools, cfg, plan, profile, cmd, allowlist):
             cleanup.callback(published.stop)
             note(f"published: http://{f'[{addr}]' if ':' in addr else addr}:{port}/")
         if plan.mcp:
-            relay = mcp.McpRelay(plan.mcp, os.path.join(runtime, "mcp.sock"), log)
+            relay = mcp.McpRelay(plan.mcp, os.path.join(runtime, "mcp.sock"), log,
+                                 plan.mcp_rules)
             relay.start()
             cleanup.callback(relay.stop)
             if not os.path.exists(plan.mcp):
