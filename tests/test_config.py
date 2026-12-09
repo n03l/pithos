@@ -1513,6 +1513,43 @@ class WindowTitle(unittest.TestCase):
         self.assertEqual(out.getvalue(), "\033]2;]2;evilclaude\007")
 
 
+class TmuxWindowName(unittest.TestCase):
+    ENV = {"TMUX": "/tmp/tmux-1000/default,1,0", "TMUX_PANE": "%3"}
+
+    def fake(self, auto="1\n"):
+        calls = []
+        def run(*args):
+            calls.append(args)
+            return auto if args[0] == "display-message" else ""
+        return calls, run
+
+    def test_names_window_and_gives_it_back(self):
+        calls, run = self.fake()
+        with mock.patch.dict(os.environ, self.ENV):
+            restore = sb.name_tmux_window("opencode", run)
+            self.assertEqual(calls[-1], ("rename-window", "-t", "%3", "--", "\U0001f512opencode"))
+            restore()
+        self.assertEqual(calls[-1], ("set-option", "-w", "-u", "-t", "%3", "automatic-rename"))
+
+    def test_escapes_formats_and_control_characters(self):
+        calls, run = self.fake()
+        with mock.patch.dict(os.environ, self.ENV):
+            sb.name_tmux_window("#(touch x)\x1b]2;a", run)
+        self.assertEqual(calls[-1][-1], "\U0001f512##(touch x)]2;a")
+
+    def test_leaves_a_hand_named_window_alone(self):
+        calls, run = self.fake(auto="0\n")
+        with mock.patch.dict(os.environ, self.ENV):
+            sb.name_tmux_window("opencode", run)()
+        self.assertEqual([c[0] for c in calls], ["display-message"])
+
+    def test_does_nothing_outside_tmux(self):
+        calls, run = self.fake()
+        with mock.patch.dict(os.environ, {"TMUX": "", "TMUX_PANE": ""}):
+            sb.name_tmux_window("opencode", run)()
+        self.assertEqual(calls, [])
+
+
 def failed(call, path, error="ENOENT", flags="O_RDONLY"):
     return f'{call}(AT_FDCWD, "{path}", {flags}) = -1 {error} (x)'
 

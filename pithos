@@ -142,6 +142,31 @@ def set_window_title(name, stream=None):
     stream.flush()
 
 
+def tmux(*args):
+    """Run a tmux command for the pane we run in; its output, or None if it failed."""
+    try:
+        done = subprocess.run(["tmux", *args], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def name_tmux_window(name, run=tmux):
+    """Name our tmux window 🔒NAME for the session (automatic-rename would show python3) and
+    return a function that hands it back to automatic-rename. A window the user named by hand
+    is left alone. rename-window works whatever allow-rename says."""
+    pane = os.environ.get("TMUX_PANE", "")
+    if not os.environ.get("TMUX") or not pane.startswith("%"):
+        return lambda: None
+    if run("display-message", "-p", "-t", pane, "#{automatic-rename}") != "1\n":
+        return lambda: None
+    # tmux expands formats in the new name: "#(...)" would run a command.
+    title = "".join(c for c in str(name) if c.isprintable()).replace("#", "##")
+    run("rename-window", "-t", pane, "--", "\U0001f512" + title)
+    return lambda: run("set-option", "-w", "-u", "-t", pane, "automatic-rename")
+
+
 # -- hosts approved during a session ---------------------------------------------------
 # Kept in the state dir, which the sandbox never sees. Session files last as long as their
 # launcher; allowed.json maps a project to the hosts saved for all its sessions.
@@ -1081,7 +1106,9 @@ def run_session(args, paths, tools, cfg, plan, profile, cmd, allowlist):
 
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(signum, on_signal)
-        set_window_title(os.path.basename(cmd[0]))
+        agent = os.path.basename(cmd[0])
+        set_window_title(agent)
+        cleanup.callback(name_tmux_window(agent))
         unit = f"pithos-{session}.scope"
         # Only bwrap keeps these: the launcher holding the publish channel's sandbox end would
         # hide a dead bridge from PublishServer.
