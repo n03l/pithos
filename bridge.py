@@ -46,7 +46,13 @@ def _pump(src, dst):
             dst.sendall(data)
         dst.shutdown(socket.SHUT_WR)
     except OSError:
-        pass
+        # A reset on either side ends both directions: otherwise the other pump waits on an idle
+        # keep-alive upstream forever, holding one of the proxy's MAX_CONNECTIONS slots.
+        for s in (src, dst):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 def _relay(client, sock_path):

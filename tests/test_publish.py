@@ -313,5 +313,33 @@ class BridgeArgs(unittest.TestCase):
                 bridge.parse_publish(bad)
 
 
+class Relay(unittest.TestCase):
+    """bridge._relay: the sandbox's 127.0.0.1:3128 -> proxy socket relay."""
+
+    def test_client_reset_ends_the_relay(self):
+        # The proxy end stays open and idle, like a keep-alive upstream; the client resets.
+        # The relay must end anyway, or each reset holds one of the proxy's connections forever.
+        path = os.path.join(scratch_dir(self), "proxy.sock")
+        proxy = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(proxy.close)
+        proxy.bind(path)
+        proxy.listen(1)
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        client = socket.create_connection(listener.getsockname())
+        inside, _ = listener.accept()
+        relay = threading.Thread(target=bridge._relay, args=(inside, path), daemon=True)
+        relay.start()
+        held, _ = proxy.accept()
+        self.addCleanup(held.close)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+        client.sendall(b"x")
+        client.close()  # linger 0: RST
+        relay.join(5)
+        self.assertFalse(relay.is_alive())
+        self.assertEqual(held.recv(10), b"x")
+        self.assertEqual(held.recv(10), b"")  # the proxy sees the end too
+
+
 if __name__ == "__main__":
     unittest.main()
